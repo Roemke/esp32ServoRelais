@@ -151,3 +151,26 @@ lib/Bluetti ist ein normaler Ordner im Repo, kein Submodul mehr (vorher Gitlink 
    Rückgabewert von connect() wird geprüft
  - neu: bluettiACIn (AC-Ladeleistung) im Webinterface
  - Diagnose: DIAG-Zeile (Uptime, Heap, BLE-Status) alle 5 Minuten, Reset-Grund in den Startmeldungen
+
+Notladen und Wecken der Bluetti (Winter, Dezember 2026)
+Problem: Im Winter fehlt der Überschuss, die Bluetti wird nie von den Panels geladen, entlädt
+sich langsam weiter. Sie startet laut Handbuch nur über Solar am PV-Eingang von selbst, nicht über den
+AC-Lader (dann nur Hauptschalter von Hand). Bei "nur Deye" hängt kein Panel an der
+Bluetti, sie liefert keine Status über bluetooth.
+ - eBluetti wird wieder true, wenn 60 s keine Daten von der Bluetti kommen (lastBluettiData,
+   bluettiDataTimeout). Das Webinterface zeigt dann "?".
+ - Notladen (Flag notladen, in den Preferences gespeichert): Ladestand <= 10 % (notladenOn) -> an,
+   >= 30 % (notladenOff) -> aus. Ein Panel an die Bluetti (Modus "beide"), DC-Ausgang aus,
+   Servo stop, Automatik und manuelle Schalter (DC, Umschalten) gesperrt (automatikGesperrt()).
+   Der Ladestand wird nur ausgewertet, wenn er nach einem Datenverlust neu gelesen wurde
+   (bluettiPercentValid). Es gibt keinen Schalter im Webinterface. Ausweg: Bluetti von Hand
+   einschalten und per AC-Lader auf >= 30 % bringen.
+ - Wecken: keine Bluetti-Daten und Solar (totalSolar) >= 100 W seit 10 min (weckenWartezeit)
+   -> 30 min (weckenDauer) ein Panel an die Bluetti. Meldet sie sich nicht: "Wecken erfolglos -
+   Bluetti bitte einschalten", Panel zurück zum Deye. Nachts (Solar < 10 W) wird das
+   zurückgesetzt, am nächsten Morgen gibt es einen neuen Versuch. Bei gesetztem Notladen-Flag
+   beginnt der Versuch ohne Wartezeit, sobald Solar da ist.
+ - Webinterface: Status unter "Blue State", roter Hinweis unter "manuelle Schalter und Information".
+   notLadenStatus und gesperrt kommen in der status-Meldung (informClients).
+ - Nach einem OTA-Upload den ESP von Hand neu starten (Reboot-Knopf), ElegantOTA startet nicht neu.
+ - Schwellen und Zeiten sind Konstanten in main.cpp, nicht im Webinterface einstellbar.

@@ -72,7 +72,34 @@ Power power; //fuer die Werte die über Bluetooth, eigene Api-Calls entstehen, m
 //nein, sende per mqtt wesentliche werte, nur frage ich keine mehr ab. in fhem hatte ich die subscriptions tele/DVES_17B73E/SENSOR tele/DVES_183607/SENSOR tele/DVES_352360/SENSOR tele/DVES_9C2197/SENSOR
 //dann kann ich diese Daten hier empfangen, sie sind aber jetzt unnötig, da die Abfrage über WebApi einfach schneller ist.
 //die alte Variante lässt sich noch im Branch mqttOLD nachlesen
+volatile unsigned long lastBluettiData = 0;      // millis() des letzten Wertes von der Bluetti
+const unsigned long bluettiDataTimeout = 60000;  // ms ohne Daten -> eBluetti = true
 
+volatile bool bluettiPercentValid = false;  // Ladestand wurde seit dem letzten Datenverlust wirklich empfangen
+bool notladen = false;                      // Hysterese-Flag, wird in den Preferences gespeichert
+int notladenOn  = 10;                       // Notladen ab <= x %
+int notladenOff = 30;                       // Notladen aus ab >= x %
+
+bool weckenAktiv = false;                          // Panel haengt zum Wecken an der Bluetti
+bool weckenGescheitert = false;                    // Wecken erfolglos, bis Daten kommen oder Nacht
+unsigned long weckenSolarMs = 0;                   // gesammelte Zeit ohne Daten bei Solar
+unsigned long weckenLaufMs = 0;                    // Dauer des laufenden Weckversuchs
+const unsigned long weckenWartezeit = 10UL * 60000UL;  // 10 min Solar ohne Daten, dann Wecken
+const unsigned long weckenDauer     = 30UL * 60000UL;  // 30 min Versuch
+const float weckenSolarSchwelle = 100.0;               // Watt, ab hier "Solar ist da"
+
+bool automatikGesperrt()   // Notladen / Wecken sperren die normale Automatik
+{
+  if (weckenAktiv) return true;
+  return notladen && !(weckenGescheitert && power.eBluetti);
+}
+const char *notLadenStatus()   // Text fuer das Webinterface
+{
+  if (weckenGescheitert) return "Wecken erfolglos - Bluetti bitte einschalten";
+  if (weckenAktiv)       return "Wecken läuft";
+  if (notladen)          return "Notladen aktiv";
+  return "normal";
+}
 Preferences preferences;                        
 
 Servo servo;
@@ -198,11 +225,12 @@ void informClients()
     "{\"action\":\"status\",\"intervalAutoAdjust\":%d,"
     "\"intervalAutoCharge\":%d,\"maxPowerBlue\":%d,"
     "\"minPercentBlue\":%d,\"seGridMinCharge\":%d,"
-    "\"seGridBothCharge\":%d,\"values\":[", 
+    "\"seGridBothCharge\":%d,\"notLadenStatus\":\"%s\",\"gesperrt\":%d,\"values\":[",
     intervalAutoAdjust, intervalAutoCharge, 
-    power.maxPowerBlue, power.minPercentBlue,
-    power.seGridMinCharge, power.seGridBothCharge);
-  
+    power.maxPowerBlue, power.minPercentBlue,    
+    power.seGridMinCharge, power.seGridBothCharge, 
+    notLadenStatus(), (int) automatikGesperrt());
+
   
   if (n < 0 || n >= (int)sizeof(status)) return; //ohne status zurück
 
@@ -315,6 +343,7 @@ void sendAvailableData(AsyncWebSocketClient * client, AsyncWebSocket *server)
 void bleNotifyCallback(const char * topic , String value)
 {
   //Serial.println("We have topic " + topic + " and val " + value);
+  lastBluettiData = millis();   //jeder Wert von der Bluetti zaehlt als Lebenszeichen
   char out[256]; //ohne static, wg nebenläufigkeits problem
   #ifdef DEBUG
   strcpy(out,"in Callback, topic is");
@@ -325,6 +354,7 @@ void bleNotifyCallback(const char * topic , String value)
   {
     power.bluettiPercent = value.toInt();
     power.eBluetti = false;
+    bluettiPercentValid = true;
 
      /* char dbg[64];
       sprintf(dbg, "bluettiPercent raw: %s", value.c_str());
@@ -502,6 +532,7 @@ void handleBlueInverter()
 {
     // nur wenn autoBlueInverter aktiv
     if (!autoBlueInverter) return;
+    if (automatikGesperrt()) return;
 
     // Ausschalten wenn Panels Bluetti laden
     if (ladeStatus != LadeStatus::DeyeOnly)
@@ -650,6 +681,7 @@ void handleAdjustBluetti()
 void handleChargeSelect()
 {
   if (!chargeSelectFlag) return;
+  if (automatikGesperrt()) return;
   chargeSelectFlag = false;
 
   char out[256];
@@ -672,12 +704,13 @@ void handleChargeSelect()
     return;
   }
 
-  // Priorität 2: Bluetti unterstützt SolarEdge
+  // Priorität 2: Netzbezug und Bluetti hat Reserve -> alle Panels auf Deye (Bluetti kann einspeisen)
   if ((power.seGrid < -50.0 || power.sePowerBat < -50.0 )
+        && !power.eBluetti                       //nur mit gültigen Bluetti-Daten
         && power.bluettiPercent > power.minPercentBlue)
   {
     schalteLaden(LadeStatus::DeyeOnly);
-    wsMsgSerial("AutoCharge: Netzbezug -> Bluetti unterstützt");
+    wsMsgSerial("AutoCharge: Netzbezug, Bluetti hat Reserve -> Panels auf Deye");
     return;
   }
 
@@ -734,6 +767,11 @@ void handleWebSocketMessage(void *arg, uint8_t *data, size_t len)
       if (strcmp(doc["action"],"dc_output") ==0)
       {
           //String state =  (const char *) doc["value"];
+          if (automatikGesperrt() )
+          {
+            wsMsgSerial("Notladen/Wecken aktiv: DC-Einspeisung schalten gesperrt");
+            return;
+          }       
           if ( !strcmp((const char *) doc["value"],"toggle") )
           {
               if(power.bluettiDCState)
@@ -826,6 +864,11 @@ void handleWebSocketMessage(void *arg, uint8_t *data, size_t len)
       }
       else if (!strcmp(doc["action"],"changeCharge"))
       {
+        if (automatikGesperrt())
+        {
+          wsMsgSerial("Notladen/wecken aktiv: Umschalten gesperrt");
+          return;
+        }
         LadeStatus dest = (LadeStatus) (uint) doc["value"];
         schalteLaden(dest);
       }
@@ -986,7 +1029,115 @@ void resetStandardSettings()
   preferences.putInt("seGridBoth", 400);
 }
 
+//Notladen: Hysterese notladenOn / notladenOff, Flag steht in den Preferences
+void handleNotladen()
+{
+  static unsigned long lastDCOff = 0;
+
+  //Hysterese nur mit gueltigem Ladestand auswerten
+  if (!power.eBluetti && bluettiPercentValid)
+  {
+    bool alt = notladen;
+    if (!notladen && power.bluettiPercent <= notladenOn)
+      notladen = true;
+    else if (notladen && power.bluettiPercent >= notladenOff)
+      notladen = false;
+
+    if (alt != notladen)
+    {
+      preferences.putBool("notladen", notladen);
+      char msg[64];
+      snprintf(msg, sizeof(msg), notladen ? "Notladen AN (Ladestand %d %%)" : "Notladen AUS (Ladestand %d %%)", power.bluettiPercent);
+      wsMsgSerial(msg);
+      if (!notladen)
+      {
+        if (autoCharge)
+          chargeSelectFlag = true;               //normale Auswertung sofort
+        else
+          schalteLaden(LadeStatus::DeyeOnly);    //zurueck auf Standard
+      }
+    }
+  }
+
+  if (!notladen) return;
+  if (weckenGescheitert && power.eBluetti) return;   //Wecken erfolglos: Panel bleibt beim Deye
+
+  //Notladen aktiv: ein Panel an die Bluetti, keine Einspeisung, keine Regelung
+  schalteLaden(LadeStatus::BluettiDeye);   //wirkt nur bei einem Wechsel
+  adjustBluettiFlag = false;
+  if (servoStatus != ServoStatus::Stop)
+  {
+    servoStatus = ServoStatus::Stop;
+    servo.write((int) servoStatus);
+  }
+  if (power.bluettiDCState && millis() - lastDCOff > 10000)
+  {
+    lastDCOff = millis();
+    blue.switchOut((char *) "dc_output_on", (char *) "off");
+  }
+}
               
+//Wecken: lange keine Bluetti-Daten, aber Solar da -> 30 min ein Panel an die Bluetti
+void handleWecken()
+{
+  static unsigned long lastTick = 0;
+  unsigned long now = millis();
+  unsigned long delta = now - lastTick;
+  lastTick = now;
+
+  if (!power.eBluetti)   //Daten sind da: alles zuruecksetzen
+  {
+    if (weckenAktiv || weckenGescheitert)
+    {
+      wsMsgSerial("Wecken: Bluetti hat sich gemeldet");
+      if (weckenAktiv && !notladen)
+      {
+        if (autoCharge) chargeSelectFlag = true;
+        else schalteLaden(LadeStatus::DeyeOnly);
+      }
+    }
+    weckenAktiv = weckenGescheitert = false;
+    weckenSolarMs = weckenLaufMs = 0;
+    return;
+  }
+
+  bool solarOk = power.totalSolar >= weckenSolarSchwelle;
+
+  if (weckenGescheitert)
+  {
+    //--- optional: nachts zuruecksetzen, damit es am naechsten Morgen noch einmal versucht wird
+    if (power.totalSolar < 10.0)
+    {
+      weckenGescheitert = false;
+      weckenSolarMs = 0;
+    }
+    //---
+    return;
+  }
+
+  if (!weckenAktiv)
+  {
+    if (solarOk) weckenSolarMs += delta;                       //nur Zeit mit Solar zaehlt
+    unsigned long wartezeit = notladen ? 0 : weckenWartezeit;  //bei Notladen sofort
+    if (solarOk && weckenSolarMs >= wartezeit)
+    {
+      weckenAktiv = true;
+      weckenLaufMs = 0;
+      wsMsgSerial("Wecken: keine Bluetti-Daten, Solar da -> ein Panel auf die Bluetti");
+      schalteLaden(LadeStatus::BluettiDeye);
+    }
+    return;
+  }
+
+  weckenLaufMs += delta;
+  if (weckenLaufMs >= weckenDauer)
+  {
+    weckenAktiv = false;
+    weckenGescheitert = true;
+    wsMsgSerial("Wecken erfolglos: Bluetti bitte von Hand einschalten");
+    schalteLaden(LadeStatus::DeyeOnly);
+  }
+}
 //--------------------------------------------------------------------
 void setup() {
   //beginn der seriellen Kommunikation mit 115200 Baud
@@ -1008,7 +1159,7 @@ void setup() {
   snprintf(rbuf, sizeof(rbuf), "Reset-Grund: %s", rr);
   startmeldungen.add(rbuf);
   Serial.println(rbuf);
-  
+
   servo.attach(servoPin);
   //pins setzen 
   pinMode(r1pin ,OUTPUT); 
@@ -1067,6 +1218,7 @@ void setup() {
 
   //lade gespeicherte Daten // setze initiale Werte 
   preferences.begin("settings",false); //"false heißt read/write"
+  notladen = preferences.getBool("notladen", false);
   power.bluettiDCState = preferences.getBool("bluettiDCState", false);
   servoStatus = ServoStatus::Stop;              
   servo.write((int) servoStatus); //stop
@@ -1098,6 +1250,21 @@ void loop() {
   }
   mqttClient.loop();
   blue.handleBluetooth();
+
+  //Bluetti-Daten ueberwachen: lange nichts gekommen -> eBluetti wieder true
+  static bool lastEBluetti = true;
+  if (!power.eBluetti && (millis() - lastBluettiData) > bluettiDataTimeout)
+  {
+    power.eBluetti = true;
+    bluettiPercentValid = false;
+  }
+  if (lastEBluetti != power.eBluetti) //nur bei Wechsel melden, und nur hier im loop, nicht im BLE-Callback
+  {
+    lastEBluetti = power.eBluetti;
+    wsMsgSerial(power.eBluetti ? "Bluetti: keine Daten mehr" : "Bluetti: Daten wieder da");  
+  }
+  handleNotladen();
+  handleWecken();
   handleChargeSelect(); //zuerst, sorgt ggf. dafür das Bluetti nicht angeschaltet wird. 
   handleBlueInverter(); //dann dieser
   handleAdjustBluetti();//und zu letzt

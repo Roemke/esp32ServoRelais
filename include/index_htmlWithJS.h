@@ -1,3 +1,4 @@
+#include <Arduino.h>
 //------------------------------------------------------------------------------------------
 //die haupseite, sie wird im flash abgelegt (wegen PROGMEM) R" heißt "roh", rawliteral( als trennzeichen
 const char index_html[] PROGMEM = R"rawliteral(<!doctype html> 
@@ -130,6 +131,13 @@ const char index_html[] PROGMEM = R"rawliteral(<!doctype html>
         grid-column: 1 / -1;
       }
 
+      #dManuell #dNotLadenHinweis {
+        grid-column: 1 / -1;   /* ganze Zeile, sonst verschiebt er das Raster */
+      }
+      #dNotLadenHinweis.displayNone {
+        display: none;         /* im Normalzustand aus dem Raster nehmen */
+      }
+
       #dManuell * {
       	margin-top: 0em;
       	margin-bottom: 0em; 
@@ -188,6 +196,7 @@ const char index_html[] PROGMEM = R"rawliteral(<!doctype html>
       gateway = "ws://192.168.0.240/ws"; //zum testen 
       var websocket;
       let bluettiOn = false;
+      
       function htmlToElement(html) 
       {
         var template = document.createElement('template');
@@ -419,7 +428,13 @@ const char index_html[] PROGMEM = R"rawliteral(<!doctype html>
                 if (document.activeElement.id != 'seGridBothCharge')
                   document.getElementById('seGridBothCharge').value = data.seGridBothCharge;  
                 data.values.forEach(  evaluateConfirm );//sollte ein Array sein, dieses abarbeiten
-              break;
+                
+                let vNot = document.getElementById('valNotLadenStatus');
+                vNot.innerHTML = (data.notLadenStatus == "normal") ? "" : data.notLadenStatus;
+                vNot.classList.toggle("red", data.notLadenStatus != "normal");
+                
+                document.getElementById('dNotLadenHinweis').classList.toggle('displayNone', !data.gesperrt);
+                break;
             } 
          }
       }
@@ -588,11 +603,11 @@ const char index_html[] PROGMEM = R"rawliteral(<!doctype html>
         <table >
           <tr><th colspan="2" >Bluetti</th></tr>
           <tr><td>P. Haus</td>         <td id="valPowerHouse">?</td></tr>
-          <tr><td>Deye Solar</td>      <td id="valSolarDeyePower">?</td></tr>
-          <tr><td>Blue State</td>      <td id="valBluettiPercent">?</td></tr>
+          <tr><td>Deye Solar</td>      <td id="valSolarDeyePower">?</td></tr>          
+          <tr><td>Blue State</td>      <td><span id="valBluettiPercent">?</span><div id="valNotLadenStatus"></div></td></tr>
           <tr><td>BlueIn Solar/AC</td>      <td><span id="valSolarBluePower">?</span> / <span id="valBlueACIn">?</span></td></tr>
           <tr><td>BlueOut DC/AC</td>      <td><span id="valBluePowerDC">?</span> / <span id="valBluePowerAC">?</span></td></tr>
-          <tr><td>Blue Inverter</td>   <td id="valBlueInvPower">?</td></tr>
+          <tr><td>Blue Inverter</td>   <td id="valBlueInvPower">?</td></tr>          
         </table>
         <table style="border-collapse:collapse">
           <tr><th colspan="2">SolarEdge</th></tr>
@@ -609,7 +624,7 @@ const char index_html[] PROGMEM = R"rawliteral(<!doctype html>
     </div>
   <div class="framed" id = "dManuell">
     <h2> manuelle Schalter und Information</h2>
-
+    <p id="dNotLadenHinweis" class="red displayNone">Notladen/Wecken aktiv: Einstellungen greifen nicht, Einspeisung gesperrt.</p>
     <p>Art der Solar-Einspeisung (einmalig) </p>
     <button id="bBluettiOnly"  type="button" >nur Bluetti</button>
     <button id="bDeyeOnly"     type="button" >nur Haus/Deye</button>
