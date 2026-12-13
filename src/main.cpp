@@ -280,16 +280,23 @@ void mqttPublish()
     sprintf(val, "%.1f", power.seGrid);
     mqttClient.publish("esp32solar/power/seGrid", val);
 
-    sprintf(val, "%d", power.blueInverter);
-    mqttClient.publish("esp32solar/power/BluettiOutInverter", val);
+    
+    if (!power.eBluetti)   //nur mit gültigen Bluetti-Daten senden
+    {
+        sprintf(val, "%d", power.blueInverter);
+        mqttClient.publish("esp32solar/power/BluettiOutInverter", val);
+    }    
 
     sprintf(val, "%.1f", power.seBatDischarging);
     mqttClient.publish("esp32solar/power/SolarEdgeDischarge", val);
 
     // Akkus
 
-    sprintf(val, "%d", power.bluettiPercent);
-    mqttClient.publish("esp32solar/akkus/BluettiSoe", val);
+    if (!power.eBluetti)
+    {
+        sprintf(val, "%d", power.bluettiPercent);
+        mqttClient.publish("esp32solar/akkus/BluettiSoe", val);
+    }
 
     sprintf(val, "%.1f", power.seSoe);
     mqttClient.publish("esp32solar/akkus/SolarEdgeSoe", val);
@@ -297,16 +304,22 @@ void mqttPublish()
     sprintf(val, "%.1f", power.sePowerBat);
     mqttClient.publish("esp32solar/akkus/ladeLeistungSolarEdge", val);
 
-    sprintf(val, "%d", power.ladeLeistungBluetti);
-    mqttClient.publish("esp32solar/akkus/ladeLeistungBluetti", val);
-    
+    if (!power.eBluetti)
+    {
+        sprintf(val, "%d", power.ladeLeistungBluetti);
+        mqttClient.publish("esp32solar/akkus/ladeLeistungBluetti", val);
+    }
+
     // Panels
     sprintf(val, "%d", power.deyeInverter);
     mqttClient.publish("esp32solar/panels/solarDeye", val);
 
-    sprintf(val, "%d", power.bluettiIn);
-    mqttClient.publish("esp32solar/panels/solarBluetti", val);
-
+    if (!power.eBluetti)
+    {
+        sprintf(val, "%d", power.bluettiIn);
+        mqttClient.publish("esp32solar/panels/solarBluetti", val);
+    }
+    
     sprintf(val, "%.1f", power.seSolar);
     mqttClient.publish("esp32solar/panels/solarEdge", val);
 
