@@ -134,3 +134,20 @@ so 5 - 10 Minuten scheinen normal zu sein eigentlich müsste das aber doch norma
 Todo: Warning AsynchTCP nicht verwenden o.ä. anscheinend unterstützen auch die normalen Libraries jetzt asynd, nicht weiter geschaut. 
 
 readmeEsp32V3.txt - versehentliches upgrade auf es32v3 - Fazit: das ist 2024 zu frueh
+
+Lizenz / Herkunft Bluetti-Bibliothek
+lib/Bluetti basiert auf https://github.com/mariolukas/Bluetti_ESP32_Bridge (GPL-3.0),
+dort aufgeteilt in Bluetooth- und MQTT-Teil und von mir angepasst. Die Lizenz (GPLv3, 
+lib/Bluetti/LICENSE) und der Herkunftshinweis in lib/Bluetti/README.md bleiben erhalten.
+Das Projekt steht ebenfalls unter GPLv3 (LICENSE im Hauptverzeichnis).
+lib/Bluetti ist ein normaler Ordner im Repo, kein Submodul mehr (vorher Gitlink ohne .git,
+Änderungen wurden nicht verfolgt).
+
+Änderungen Dezember 2026 (Bluetti-Bibliothek, Hänger/Verbindungsverlust)
+ - Retry-Scan alle 30 s, wenn weder verbunden noch Scan aktiv (Bluetti schläft nachts)
+ - Scan nicht mehr blockierend: start(10, nullptr, false) statt start(0), mit isScanning()-Prüfung
+ - Queues: xQueueSend mit Timeout 0 statt portMAX_DELAY, Queues beim Connect zurücksetzen
+ - BLE-Client wird einmal angelegt und wiederverwendet (vorher Speicherleck pro Reconnect),
+   Rückgabewert von connect() wird geprüft
+ - neu: bluettiACIn (AC-Ladeleistung) im Webinterface
+ - Diagnose: DIAG-Zeile (Uptime, Heap, BLE-Status) alle 5 Minuten, Reset-Grund in den Startmeldungen

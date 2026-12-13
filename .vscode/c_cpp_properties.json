@@ -499,7 +499,7 @@
                 ]
             },
             "defines": [
-                "PLATFORMIO=60119",
+                "PLATFORMIO=60200",
                 "ARDUINO_D1_MINI32",
                 "ESP32=1",
                 "ELEGANTOTA_USE_ASYNC_WEBSERVER",

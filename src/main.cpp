@@ -19,6 +19,7 @@ todo:
 #include <Preferences.h>        
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
+#include <esp_system.h>
 //#include <AsyncElegantOTA.h>//mist, der braucht den ESPAsyncWebServer, habe mal in der Bibliothek angepasst, so dasss es auch mit ESPAsyncWebSrv.h geht
                               //und wieder zurück, nehme den AsyncWebServer Bibliothek manuell installiert aus zip
 #include <ElegantOTA.h> //modernerer OTA, der mit dem AsyncWebServer zusammenarbeitet
@@ -990,7 +991,24 @@ void resetStandardSettings()
 void setup() {
   //beginn der seriellen Kommunikation mit 115200 Baud
   Serial.begin(115200);
-
+  const char *rr = "unbekannt";
+  switch (esp_reset_reason())
+  {
+    case ESP_RST_POWERON:   rr = "Power-on"; break;
+    case ESP_RST_SW:        rr = "Software-Reset (ESP.restart)"; break;
+    case ESP_RST_PANIC:     rr = "PANIC (Absturz)"; break;
+    case ESP_RST_INT_WDT:   rr = "Interrupt-Watchdog"; break;
+    case ESP_RST_TASK_WDT:  rr = "Task-Watchdog"; break;
+    case ESP_RST_WDT:       rr = "Watchdog"; break;
+    case ESP_RST_BROWNOUT:  rr = "Brownout (Spannung)"; break;
+    case ESP_RST_EXT:       rr = "Reset-Taster"; break;
+    default: break;
+  }
+  char rbuf[64];
+  snprintf(rbuf, sizeof(rbuf), "Reset-Grund: %s", rr);
+  startmeldungen.add(rbuf);
+  Serial.println(rbuf);
+  
   servo.attach(servoPin);
   //pins setzen 
   pinMode(r1pin ,OUTPUT); 
@@ -1129,4 +1147,16 @@ void loop() {
   else if (power.house < -30 && autoCharge)
     chargeSelectFlag = true;
   */
+
+  static unsigned long lastDiag = 0;
+  if (millis() - lastDiag > 300000)   // alle 5 Minuten
+  {
+    lastDiag = millis();
+    char diag[96];
+    snprintf(diag, sizeof(diag), "DIAG up=%lus heap=%u min=%u maxblk=%u ble=%d",
+             millis()/1000, ESP.getFreeHeap(), ESP.getMinFreeHeap(),
+             ESP.getMaxAllocHeap(), (int) Bluetti::connected);
+    wsMsgSerial(diag);
+  }
+
 }
